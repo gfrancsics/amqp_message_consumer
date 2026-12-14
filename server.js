@@ -2,7 +2,7 @@ const express = require('express');
 const amqp = require('amqplib');
 const mongoose = require('mongoose');
 const result = require('dotenv').config();
-const { sendNotificationEmail } = require('./mailsender');
+const { sendNotificationEmail } = require('./services/mailsenderService');
 const { ErrorClassificationService } = require('./services/errorClassificationService');
 
 const app = express();
@@ -46,7 +46,7 @@ const ContactSchema = new mongoose.Schema({
     category: { type: String, default: null },
     classifiedAt: { type: Date, default: null },
     classificationSource: { type: String, default: null }
-  });
+});
 const Contact = mongoose.model('Contact', ContactSchema);
 
 const classifier = new ErrorClassificationService();
@@ -158,38 +158,38 @@ app.get('/send', authenticate, async (req, res) => {
 // Új endpoint: GET /analyse - nem klasszifikált hibák Gemini-vel történő besorolása
 app.get('/analyse', authenticate, async (req, res) => {
     try {
-      // 1. Keressük azokat a rekordokat, akiknek még nincs kategóriája
-      // (hiányzó mező, null, vagy üres string is számít klasszifikálatlannak)
-      const unclassified = await Contact.find({
-        $or: [
-          { category: { $exists: false } },
-          { category: null },
-          { category: '' }
-        ]
-      }).sort({ timestamp: 1 });
+        // 1. Keressük azokat a rekordokat, akiknek még nincs kategóriája
+        // (hiányzó mező, null, vagy üres string is számít klasszifikálatlannak)
+        const unclassified = await Contact.find({
+            $or: [
+                { category: { $exists: false } },
+                { category: null },
+                { category: '' }
+            ]
+        }).sort({ timestamp: 1 });
 
-      if (unclassified.length === 0) {
-        return res.status(200).json({
-          message: 'Minden hiba már klasszifikálva van.',
-          processed: 0,
-          results: []
+        if (unclassified.length === 0) {
+            return res.status(200).json({
+                message: 'Minden hiba már klasszifikálva van.',
+                processed: 0,
+                results: []
+            });
+        }
+
+        // 2. Klasszifikáljuk őket egy-egyet
+        const results = await classifier.classifyUnclassified(unclassified);
+
+        res.status(200).json({
+            message: `${results.length} hiba sikeresen klasszifikálva.`,
+            processed: results.length,
+            results: results
         });
-      }
-
-      // 2. Klasszifikáljuk őket egy-egyet
-      const results = await classifier.classifyUnclassified(unclassified);
-
-      res.status(200).json({
-        message: `${results.length} hiba sikeresen klasszifikálva.`,
-        processed: results.length,
-        results: results
-      });
 
     } catch (error) {
-      console.error('Hiba a /analyse endpointon:', error);
-      res.status(500).json({ error: 'Szerverhiba történt a klasszifikáció során.' });
+        console.error('Hiba a /analyse endpointon:', error);
+        res.status(500).json({ error: 'Szerverhiba történt a klasszifikáció során.' });
     }
-  });
+});
 
 // Health check a Render számára
 app.get('/health', (req, res) => {
