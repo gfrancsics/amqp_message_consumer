@@ -2,6 +2,14 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
+const PREFERRED_MODELS = [
+  process.env.GEMINI_MODEL,
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-1.0-pro',
+  'gemini-pro'
+].filter(Boolean);
+
 const KATEGORIAK = [
   'LASSU_INTERNET',
   'KAPCSOLATI_HIBA',
@@ -17,13 +25,59 @@ const KATEGORIAK = [
 
 class ErrorClassificationService {
   constructor() {
-    this.model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+    this.model = null;
+    this.initialized = false;
+  }
+
+  async ensureModelInitialized() {
+    if (this.initialized && this.model) {
+      return;
+    }
+
+    try {
+      const modelsIterator = genAI.listModels();
+      const availableModels = [];
+
+      for await (const model of modelsIterator) {
+        if (model.supportedGenerationMethods && model.supportedGenerationMethods.includes('generateContent')) {
+          availableModels.push(model.name);
+        }
+      }
+
+      let selectedModel = null;
+
+      for (const preferred of PREFERRED_MODELS) {
+        const match = availableModels.find(m => m.endsWith(preferred) || m === preferred);
+        if (match) {
+          selectedModel = match;
+          break;
+        }
+      }
+
+      if (!selectedModel && availableModels.length > 0) {
+        selectedModel = availableModels[0];
+      }
+
+      if (!selectedModel) {
+        throw new Error('Nincs elérhető generateContent-ot támogató Gemini modell.');
+      }
+
+      this.model = genAI.getGenerativeModel({ model: selectedModel });
+      this.initialized = true;
+
+      console.log(`✅ Gemini modell kiválasztva: ${selectedModel}`);
+    } catch (error) {
+      console.error('❌ Gemini modell inicializálási hiba:', error.message);
+      throw error;
+    }
   }
 
   async classify(description) {
     if (!description || typeof description !== 'string' || description.trim().length === 0) {
       return { category: 'BESOROLATLAN', confidence: 0, source: 'validation' };
     }
+
+    await this.ensureModelInitialized();
 
     try {
       const prompt = `
