@@ -25,7 +25,7 @@ async function sendNotificationEmail(data) {
         const gmail = google.gmail({ version: 'v1', auth: oAuth2Client });
 
         // Tárgy mező kódolása (hogy az ékezetek ne törjenek meg)
-        const subject = `🚨 ${data.urgent ? 'SÜRGŐS: ' : ''}Új hiba: ${data.subject}`;
+        const subject = `🚨 ${data.urgent ? 'SÜRGŐS: ' : ''}${data.subject}`;
         const utf8Subject = `=?utf-8?B?${Buffer.from(subject).toString('base64')}?=`;
 
         // Az email nyers szövege RFC 2822 formátumban
@@ -38,7 +38,7 @@ async function sendNotificationEmail(data) {
             `Subject: ${utf8Subject}`,
             '',
             `<div style="font-family: Arial, sans-serif; border: 1px solid #ccc; padding: 20px; border-radius: 10px; background-color: #f9f9f9;">
-                <h2 style="color: #d32f2f; border-bottom: 2px solid #d32f2f; padding-bottom: 10px;">Új hibabejelentés érkezett!</h2>
+                <h2 style="color: #d32f2f; border-bottom: 2px solid #d32f2f; padding-bottom: 10px;">Új üzenet érkezett!</h2>
                 <p><strong>Küldő:</strong> ${data.email}</p>
                 <p><strong>Név:</strong> ${data.firstName} ${data.lastName}</p>
                 <p><strong>Telefon:</strong> ${data.phone || 'Nincs megadva'}</p>
