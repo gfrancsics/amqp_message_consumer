@@ -18,6 +18,7 @@
   },
   "homepage": "https://github.com/gfrancsics/amqp_message_consumer#readme",
   "dependencies": {
+    "@google/genai": "^3.9.0",
     "@google/generative-ai": "^0.24.1",
     "amqplib": "^0.10.9",
     "dotenv": "^17.4.1",

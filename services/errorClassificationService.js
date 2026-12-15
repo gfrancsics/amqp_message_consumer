@@ -1,6 +1,6 @@
-const { GoogleGenerativeAI } = require('@google/generative-ai');
+const { GoogleGenAI } = require('@google/genai');
 
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 const PREFERRED_MODELS = [
   process.env.GEMINI_MODEL,
@@ -35,45 +35,48 @@ class ErrorClassificationService {
       return;
     }
 
-    // try {
-    //   const modelsIterator = genAI.listModels();
-    //   const availableModels = [];
+    try {
+      const modelsResult = await ai.models.list();
+      const modelsArray = Array.isArray(modelsResult) 
+        ? modelsResult 
+        : (modelsResult && typeof modelsResult[Symbol.asyncIterator] === 'function'
+          ? await Array.fromAsync(modelsResult)
+          : []);
 
-    //   for await (const model of modelsIterator) {
-    //     if (model.supportedGenerationMethods && model.supportedGenerationMethods.includes('generateContent')) {
-    //       availableModels.push(model.name);
-    //     }
-    //   }
+      const availableModels = [];
 
-    //   let selectedModel = null;
+      for (const model of modelsArray) {
+        if (model.supportedActions && model.supportedActions.includes('generateContent')) {
+          availableModels.push(model.name);
+        }
+      }
 
-    //   for (const preferred of PREFERRED_MODELS) {
-    //     const match = availableModels.find(m => m.endsWith(preferred) || m === preferred);
-    //     if (match) {
-    //       selectedModel = match;
-    //       break;
-    //     }
-    //   }
+      let selectedModel = null;
 
-    //   if (!selectedModel && availableModels.length > 0) {
-    //     selectedModel = availableModels[0];
-    //   }
+      for (const preferred of PREFERRED_MODELS) {
+        const match = availableModels.find(m => m.endsWith(preferred) || m === preferred);
+        if (match) {
+          selectedModel = match;
+          break;
+        }
+      }
 
-    //   if (!selectedModel) {
-    //     throw new Error('Nincs elérhető generateContent-ot támogató Gemini modell.');
-    //   }
+      if (!selectedModel && availableModels.length > 0) {
+        selectedModel = availableModels[0];
+      }
 
+      if (!selectedModel) {
+        throw new Error('Nincs elérhető generateContent-ot támogató Gemini modell.');
+      }
 
-    //   this.model = genAI.getGenerativeModel({ model: selectedModel });
-    //   this.initialized = true;
+      this.model = ai.getGenerativeModel({ model: selectedModel });
+      this.initialized = true;
 
-    //   console.log(`✅ Gemini modell kiválasztva: ${selectedModel}`);
-    // } catch (error) {
-    //   console.error('❌ Gemini modell inicializálási hiba:', error.message);
-    //   throw error;
-    // }
-
-    this.model = genAI.getGenerativeModel({ model: process.env.GEMINI_MODEL || 'gemini-1.5-flash' });
+      console.log(`✅ Gemini modell kiválasztva: ${selectedModel}`);
+    } catch (error) {
+      console.error('❌ Gemini modell inicializálási hiba:', error.message);
+      throw error;
+    }
   }
 
   async classify(description) {
@@ -95,7 +98,7 @@ A hiba leírása: "${description}"
 Válasz:`;
 
       const result = await this.model.generateContent(prompt);
-      const rawText = result.response.text().trim();
+      const rawText = result.text.trim();
 
       const category = KATEGORIAK.includes(rawText) ? rawText : 'EGYEB';
 
