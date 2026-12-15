@@ -165,7 +165,7 @@ app.get('/analyse', authenticate, async (req, res) => {
                 { category: { $exists: false } },
                 { category: null },
                 { category: '' },
-                { classificationSource: 'error' }
+                { category: { $exists: true } }
             ]
         }).sort({ timestamp: 1 });
 

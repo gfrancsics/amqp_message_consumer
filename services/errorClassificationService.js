@@ -1,16 +1,3 @@
-const { GoogleGenAI } = require('@google/genai');
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
-const PREFERRED_MODELS = [
-  process.env.GEMINI_MODEL,
-  'gemini-2.5-flash',
-  'gemini-2.5-pro',
-  'gemini-2.0-flash',
-  'gemini-1.5-flash',
-  'gemini-1.5-pro',
-].filter(Boolean);
-
 const KATEGORIAK = [
   'LASSU_INTERNET',
   'KAPCSOLATI_HIBA',
@@ -25,134 +12,171 @@ const KATEGORIAK = [
   'EGYEB',
 ];
 
+// Normalizálás: kisbetű + ékezetek eltávolítása a stabil illesztéshez
+function normalizeText(text = '') {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Kulcsszavak és súlyok kategóriánként
+const KEYWORD_RULES = {
+  ARAJANLATKERES: [
+    { phrase: 'arajanlat', weight: 4 },
+    { phrase: 'ajanlatot kerek', weight: 4 },
+    { phrase: 'mennyibe kerul', weight: 3 },
+    { phrase: 'csomagajanlat', weight: 4 },
+    { phrase: 'dijcsomag', weight: 2 },
+    { phrase: 'szerzodes', weight: 1.5 },
+  ],
+  ARAMSZUNET: [
+    { phrase: 'aramszunet', weight: 4 },
+    { phrase: 'nincs aram', weight: 4 },
+    { phrase: 'elment az aram', weight: 4 },
+    { phrase: 'ups', weight: 2 },
+    { phrase: 'lekapcsoltak az aramot', weight: 3 },
+  ],
+  FIZIKAI_SERULES: [
+    { phrase: 'elszakadt', weight: 3.5 },
+    { phrase: 'kiszakadt', weight: 3.5 },
+    { phrase: 'eltort', weight: 3 },
+    { phrase: 'kabel', weight: 1.5 },
+    { phrase: 'optika', weight: 1.5 },
+    { phrase: 'router serult', weight: 3.5 },
+    { phrase: 'beazott', weight: 3.5 },
+  ],
+  NINCS_INTERNET: [
+    { phrase: 'nincs internet', weight: 4 },
+    { phrase: 'nincs net', weight: 4 },
+    { phrase: 'teljesen elment a net', weight: 4 },
+    { phrase: 'nem mukodik az internet', weight: 3.5 },
+    { phrase: 'offline a vonal', weight: 3 },
+  ],
+  LASSU_INTERNET: [
+    { phrase: 'lassu', weight: 3 },
+    { phrase: 'belassult', weight: 3.5 },
+    { phrase: 'akadozik', weight: 2.5 },
+    { phrase: 'magas ping', weight: 3 },
+    { phrase: 'packet loss', weight: 3 },
+    { phrase: 'csomagvesztes', weight: 3 },
+    { phrase: 'alacsony sebesseg', weight: 3 },
+  ],
+  KAPCSOLATI_HIBA: [
+    { phrase: 'szakad', weight: 3 },
+    { phrase: 'megszakad', weight: 3 },
+    { phrase: 'dobja a kapcsolatot', weight: 3.5 },
+    { phrase: 'instabil', weight: 2.5 },
+    { phrase: 'ppp', weight: 2 },
+  ],
+  EMAIL_HIBA: [
+    { phrase: 'email', weight: 2.5 },
+    { phrase: 'e-mail', weight: 2.5 },
+    { phrase: 'levelezes', weight: 3 },
+    { phrase: 'smtp', weight: 3.5 },
+    { phrase: 'imap', weight: 3.5 },
+    { phrase: 'pop3', weight: 3.5 },
+    { phrase: 'nem jonnek meg a levelek', weight: 3.5 },
+    { phrase: 'nem tudok levelet kuldeni', weight: 3.5 },
+  ],
+  FIX_IP_PROBLEMA: [
+    { phrase: 'fix ip', weight: 4 },
+    { phrase: 'statikus ip', weight: 4 },
+    { phrase: 'ip cim', weight: 2 },
+    { phrase: 'alhalozat', weight: 2.5 },
+    { phrase: 'subnet', weight: 2.5 },
+    { phrase: 'gateway', weight: 2.5 },
+  ],
+  AUTH_HIBA: [
+    { phrase: 'bejelentkez', weight: 2.5 },
+    { phrase: 'jelszo', weight: 2.5 },
+    { phrase: 'hitelesit', weight: 3 },
+    { phrase: 'radius', weight: 3.5 },
+    { phrase: 'pppoe', weight: 3 },
+    { phrase: 'hozzaferes megtagadva', weight: 3 },
+  ],
+  BELSO_HALOZAT: [
+    { phrase: 'belso halozat', weight: 3.5 },
+    { phrase: 'lan', weight: 2.5 },
+    { phrase: 'wifi', weight: 2.5 },
+    { phrase: 'switch', weight: 2.5 },
+    { phrase: 'router', weight: 1.5 },
+    { phrase: 'dhcp', weight: 3 },
+    { phrase: 'vlan', weight: 3 },
+  ],
+};
+
 class ErrorClassificationService {
-  constructor() {
-    this.modelName = null;
-    this.initialized = false;
-  }
-
-  async ensureModelInitialized() {
-    if (this.initialized && this.modelName) {
-      return;
-    }
-
-    try {
-      const pager = await ai.models.list();
-      const availableModels = [];
-
-      // Pager / AsyncIterable / Array biztonságos bejárása
-      for await (const model of pager) {
-        const actions = model.supportedActions || model.supportedGenerationMethods || [];
-        if (actions.includes('generateContent') && model.name) {
-          availableModels.push(model.name); // pl. "models/gemini-2.5-flash"
-        }
-      }
-
-      let selectedModel = null;
-
-      for (const preferred of PREFERRED_MODELS) {
-        const match = availableModels.find(
-          (m) => m === preferred || m.endsWith(`/${preferred}`)
-        );
-        if (match) {
-          selectedModel = match;
-          break;
-        }
-      }
-
-      if (!selectedModel) {
-        const fallbackGemini = availableModels.find((m) =>
-          m.toLowerCase().includes('gemini')
-        );
-        selectedModel = fallbackGemini || null;
-      }
-
-      if (!selectedModel) {
-        throw new Error('Nincs elérhető generateContent-ot támogató Gemini modell.');
-      }
-
-      this.modelName = selectedModel;
-      this.initialized = true;
-
-      console.log(`✅ Gemini modell kiválasztva: ${this.modelName}`);
-    } catch (error) {
-      console.error('❌ Gemini modell inicializálási hiba:', error.message);
-      throw error;
-    }
+  constructor(rules = KEYWORD_RULES) {
+    this.rules = rules;
   }
 
   async classify(description) {
     if (!description || typeof description !== 'string' || description.trim().length === 0) {
-      return { category: 'BESOROLATLAN', confidence: 0, source: 'validation' };
-    }
-
-    await this.ensureModelInitialized();
-
-    try {
-      const prompt = `
-Feladatod egy beérkezett üzenet besorolása.
-Alapvetően két fő típus van: árajánlatkérés (ARAJANLATKERES) és hibabejelentés.
-A hibabejelentéseket sorold be a legpontosabb hálózati/technikai kategóriába.
-Csak az alábbi kategóriák egyikét válaszd:
-${KATEGORIAK.join(', ')}
-
-Üzenet:
-"${description}"
-`.trim();
-
-      const response = await ai.models.generateContent({
-        model: this.modelName,
-        contents: prompt,
-        config: {
-          temperature: 0,
-          responseMimeType: 'application/json',
-          responseJsonSchema: {
-            type: 'object',
-            properties: {
-              category: {
-                type: 'string',
-                enum: KATEGORIAK,
-              },
-              reason: {
-                type: 'string',
-              },
-            },
-            required: ['category'],
-          },
-        },
-      });
-
-      const rawText = (response.text || '').trim();
-      let parsed = null;
-
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        parsed = null;
-      }
-
-      const candidate = parsed && typeof parsed.category === 'string'
-        ? parsed.category.trim().toUpperCase()
-        : rawText.toUpperCase();
-
-      const category = KATEGORIAK.includes(candidate) ? candidate : 'EGYEB';
-
-      return {
-        category,
-        reason: parsed && parsed.reason ? parsed.reason : undefined,
-        confidence: 1,
-        source: 'gemini',
-        rawResponse: rawText,
-      };
-    } catch (error) {
-      console.error('Gemini klaszifikációs hiba:', error.message);
       return {
         category: 'BESOROLATLAN',
         confidence: 0,
-        source: 'error',
-        error: error.message,
+        source: 'validation',
+        matchedKeywords: [],
       };
     }
+
+    const normalized = normalizeText(description);
+    const scores = {};
+    const matchedByCategory = {};
+
+    for (const category of KATEGORIAK) {
+      if (category === 'EGYEB') continue;
+      scores[category] = 0;
+      matchedByCategory[category] = [];
+
+      const categoryRules = this.rules[category] || [];
+      for (const rule of categoryRules) {
+        const normPhrase = normalizeText(rule.phrase);
+        if (normPhrase && normalized.includes(normPhrase)) {
+          scores[category] += rule.weight;
+          matchedByCategory[category].push(rule.phrase);
+        }
+      }
+    }
+
+    // Legnagyobb pontszámú kategória keresése
+    let bestCategory = 'EGYEB';
+    let bestScore = 0;
+    let secondScore = 0;
+
+    for (const [category, score] of Object.entries(scores)) {
+      if (score > bestScore) {
+        secondScore = bestScore;
+        bestScore = score;
+        bestCategory = category;
+      } else if (score > secondScore) {
+        secondScore = score;
+      }
+    }
+
+    // Ha túl gyenge a találat, maradjon EGYEB
+    if (bestScore < 2) {
+      return {
+        category: 'EGYEB',
+        confidence: 0.2,
+        source: 'keywords',
+        matchedKeywords: [],
+      };
+    }
+
+    // Egyszerű bizonytalanság-becslés: ha szoros a verseny, alacsonyabb confidence
+    const margin = bestScore - secondScore;
+    const confidence = Math.min(0.95, Math.max(0.45, Number((0.5 + margin * 0.12).toFixed(2))));
+
+    return {
+      category: bestCategory,
+      confidence,
+      source: 'keywords',
+      matchedKeywords: matchedByCategory[bestCategory],
+    };
   }
 
   async classifyUnclassified(contacts) {
@@ -165,6 +189,7 @@ ${KATEGORIAK.join(', ')}
       contact.category = classification.category;
       contact.classifiedAt = new Date();
       contact.classificationSource = classification.source;
+      contact.classificationConfidence = classification.confidence;
 
       await contact.save();
 
@@ -173,6 +198,7 @@ ${KATEGORIAK.join(', ')}
         topic: contact.topic,
         description: description.substring(0, 100),
         category: classification.category,
+        confidence: classification.confidence,
         source: classification.source,
       });
     }
@@ -181,4 +207,4 @@ ${KATEGORIAK.join(', ')}
   }
 }
 
-module.exports = { ErrorClassificationService, KATEGORIAK };
+module.exports = { ErrorClassificationService, KATEGORIAK, KEYWORD_RULES };
