@@ -4,10 +4,11 @@ const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 const PREFERRED_MODELS = [
   process.env.GEMINI_MODEL,
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+  'gemini-2.0-flash',
   'gemini-1.5-flash',
   'gemini-1.5-pro',
-  'gemini-1.0-pro',
-  'gemini-pro'
 ].filter(Boolean);
 
 const KATEGORIAK = [
@@ -15,64 +16,65 @@ const KATEGORIAK = [
   'KAPCSOLATI_HIBA',
   'NINCS_INTERNET',
   'EMAIL_HIBA',
-  'FIX_IP_PROBLÉMA',
+  'FIX_IP_PROBLEMA',
   'AUTH_HIBA',
   'BELSO_HALOZAT',
   'FIZIKAI_SERULES',
   'ARAMSZUNET',
   'ARAJANLATKERES',
-  'EGYEB'
+  'EGYEB',
 ];
 
 class ErrorClassificationService {
   constructor() {
-    this.model = null;
+    this.modelName = null;
     this.initialized = false;
   }
 
   async ensureModelInitialized() {
-    if (this.initialized && this.model) {
+    if (this.initialized && this.modelName) {
       return;
     }
 
     try {
-      const modelsResult = await ai.models.list();
-      const modelsArray = Array.isArray(modelsResult) 
-        ? modelsResult 
-        : (modelsResult && typeof modelsResult[Symbol.asyncIterator] === 'function'
-          ? await Array.fromAsync(modelsResult)
-          : []);
-
+      const pager = await ai.models.list();
       const availableModels = [];
 
-      for (const model of modelsArray) {
-        if (model.supportedActions && model.supportedActions.includes('generateContent')) {
-          availableModels.push(model.name);
+      // Pager / AsyncIterable / Array biztonságos bejárása
+      for await (const model of pager) {
+        const actions = model.supportedActions || model.supportedGenerationMethods || [];
+        if (actions.includes('generateContent') && model.name) {
+          availableModels.push(model.name); // pl. "models/gemini-2.5-flash"
         }
       }
 
       let selectedModel = null;
 
       for (const preferred of PREFERRED_MODELS) {
-        const match = availableModels.find(m => m.endsWith(preferred) || m === preferred);
+        const match = availableModels.find(
+          (m) => m === preferred || m.endsWith(`/${preferred}`)
+        );
         if (match) {
           selectedModel = match;
           break;
         }
       }
 
-      if (!selectedModel && availableModels.length > 0) {
-        selectedModel = availableModels[0];
+      if (!selectedModel) {
+        const fallbackGemini = availableModels.find((m) =>
+          m.toLowerCase().includes('gemini')
+        );
+        selectedModel = fallbackGemini || null;
       }
 
       if (!selectedModel) {
         throw new Error('Nincs elérhető generateContent-ot támogató Gemini modell.');
       }
 
-      this.model = ai.getGenerativeModel({ model: selectedModel });
+      this.modelName = selectedModel;
       this.initialized = true;
 
-      console.log(`✅ Gemini modell kiválasztva: ${selectedModel}`);
+      console.log(`✅ Gemini modell kiválasztva: ${this.modelName}`);
     } catch (error) {
       console.error('❌ Gemini modell inicializálási hiba:', error.message);
       throw error;
@@ -88,29 +90,68 @@ class ErrorClassificationService {
 
     try {
       const prompt = `
-Feladatod egy hálózati hibajelentés besorolása. 
-De alapvetően két féle levél érkezik be, árajánlatkérés és hibabejelentés. Az árajánlatkérés egyértelmű melyik, a hibabejelentést még sorold be a megfelelő kategóriákba.
-A válaszodban CSAK a kategória nevét használd az alábbi listából:
-${KATEGORIAK.map(k => `- ${k}`).join('\n')}
+Feladatod egy beérkezett üzenet besorolása.
+Alapvetően két fő típus van: árajánlatkérés (ARAJANLATKERES) és hibabejelentés.
+A hibabejelentéseket sorold be a legpontosabb hálózati/technikai kategóriába.
+Csak az alábbi kategóriák egyikét válaszd:
+${KATEGORIAK.join(', ')}
 
-A hiba leírása: "${description}"
+Üzenet:
+"${description}"
+`.trim();
 
-Válasz:`;
+      const response = await ai.models.generateContent({
+        model: this.modelName,
+        contents: prompt,
+        config: {
+          temperature: 0,
+          responseMimeType: 'application/json',
+          responseJsonSchema: {
+            type: 'object',
+            properties: {
+              category: {
+                type: 'string',
+                enum: KATEGORIAK,
+              },
+              reason: {
+                type: 'string',
+              },
+            },
+            required: ['category'],
+          },
+        },
+      });
 
-      const result = await this.model.generateContent(prompt);
-      const rawText = result.text.trim();
+      const rawText = (response.text || '').trim();
+      let parsed = null;
 
-      const category = KATEGORIAK.includes(rawText) ? rawText : 'EGYEB';
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = null;
+      }
+
+      const candidate = parsed && typeof parsed.category === 'string'
+        ? parsed.category.trim().toUpperCase()
+        : rawText.toUpperCase();
+
+      const category = KATEGORIAK.includes(candidate) ? candidate : 'EGYEB';
 
       return {
         category,
+        reason: parsed && parsed.reason ? parsed.reason : undefined,
         confidence: 1,
         source: 'gemini',
-        rawResponse: rawText
+        rawResponse: rawText,
       };
     } catch (error) {
       console.error('Gemini klaszifikációs hiba:', error.message);
-      return { category: 'BESOROLATLAN', confidence: 0, source: 'error', error: error.message };
+      return {
+        category: 'BESOROLATLAN',
+        confidence: 0,
+        source: 'error',
+        error: error.message,
+      };
     }
   }
 
@@ -132,7 +173,7 @@ Válasz:`;
         topic: contact.topic,
         description: description.substring(0, 100),
         category: classification.category,
-        source: classification.source
+        source: classification.source,
       });
     }
 
