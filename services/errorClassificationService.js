@@ -20,6 +20,7 @@ const KATEGORIAK = [
   'BELSO_HALOZAT',
   'FIZIKAI_SERULES',
   'ARAMSZUNET',
+  'ARAJANLATKERES',
   'EGYEB'
 ];
 
@@ -81,8 +82,8 @@ class ErrorClassificationService {
 
     try {
       const prompt = `
-Feladatod egy hálózati hibajelentés besorolása.
-
+Feladatod egy hálózati hibajelentés besorolása. 
+De alapvetően két féle levél érkezik be, árajánlatkérés és hibabejelentés. Az árajánlatkérés egyértelmű melyik, a hibabejelentést még sorold be a megfelelő kategóriákba.
 A válaszodban CSAK a kategória nevét használd az alábbi listából:
 ${KATEGORIAK.map(k => `- ${k}`).join('\n')}
 
