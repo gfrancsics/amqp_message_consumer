@@ -16,6 +16,8 @@ if (fs.existsSync('.env')) {
 const { sendNotificationEmail } = require('./services/mailsenderService');
 const { ErrorClassificationService } = require('./services/errorClassificationService');
 
+const app = express();
+
 const PORT = 3400;
 // const CLOUDAMQP_URL = 'amqps://vpwdmwwi:5WAHg6cVzwB0duCEeznFHl_W0eqfyF27@cow.rmq2.cloudamqp.com/vpwdmwwi';
 const CLOUDAMQP_URL = process.env.CLOUDAMQP_URL;
