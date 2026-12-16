@@ -1,20 +1,20 @@
 const express = require('express');
 const amqp = require('amqplib');
 const mongoose = require('mongoose');
-const result = require('dotenv').config();
+const fs = require('fs');
+const dotenv = require('dotenv');
+
+let result = { error: null };
+if (fs.existsSync('.env')) {
+    result = dotenv.config();
+    if (result.error) {
+        console.error("❌ Hiba az .env fájl beolvasásakor:", result.error);
+    } else {
+        console.log("✅ .env fájl sikeresen beolvasva.");
+    }
+}
 const { sendNotificationEmail } = require('./services/mailsenderService');
 const { ErrorClassificationService } = require('./services/errorClassificationService');
-
-const app = express();
-
-
-if (result.error) {
-    console.error("❌ Hiba az .env fájl beolvasásakor:", result.error);
-} else {
-    console.log("✅ .env fájl sikeresen beolvasva.");
-    // Csak ellenőrzésképpen, ne a titkos kulcsokat logold ki:
-    console.log("Regisztrált EMAIL_USER:", process.env.EMAIL_USER ? "IGEN" : "NEM");
-}
 
 const PORT = 3400;
 // const CLOUDAMQP_URL = 'amqps://vpwdmwwi:5WAHg6cVzwB0duCEeznFHl_W0eqfyF27@cow.rmq2.cloudamqp.com/vpwdmwwi';
